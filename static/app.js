@@ -548,6 +548,13 @@ window.addEventListener('calendar-create-task', (event) => {
 window.listActions = {
   edit: openEdit,
   run: enqueue,
+  applySavedTask(task) {
+    const index = tasks.findIndex(item => item.id === task.id);
+    if (index === -1) tasks.push(task);
+    else tasks[index] = task;
+    render();
+    if (!loaded) refresh();
+  },
   refresh,
 };
 window.addEventListener("task-account-changed", () => {

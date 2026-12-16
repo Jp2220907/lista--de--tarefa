@@ -25,6 +25,11 @@
   const dateFirst = new RegExp(`^${prefix}(${dayPattern})(?: [àa]s? (\\S+))? (?:para|pra) (.+)$`, "i");
 
   function orderSchedule(title) {
+    // Aceita acentos e espaços comuns na digitação sem alterar título ou notas.
+    title = title.normalize("NFC")
+      .replace(/ (?:[áàa]s|[áà]) *(\d{1,2}) *(?:horas?|h) *(?:(\d{2})(?: *min)?)?(?=[.!?]?$| +(?:para|pra) )/gi,
+        (_, hour, minutes) => " às " + hour + "h" + (minutes || ""))
+      .replace(/ (?:[áàa]s|[áà]) *(?=\d)/gi, " às ");
     const match = dateFirst.exec(title);
     if (!match) return title;
     const [, day, earlyTime, description] = match;
@@ -257,7 +262,7 @@
       if (generation !== version) return;
       selection = [result.task];
       say((creating ? "Criei" : completed ? "Concluí" : "Reabri") + " “" + describe(result.task) + "”.");
-      window.listActions.refresh();
+      window.listActions.applySavedTask(result.task);
       return;
     }
     if (previous?.missingTime && /^(?:as? )?\d/.test(key)) {
