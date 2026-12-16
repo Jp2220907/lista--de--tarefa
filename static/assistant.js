@@ -15,8 +15,26 @@
 
   const weekdays = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
   const weekdayPattern = "domingo|(?:segunda|ter[çc]a|quarta|quinta|sexta)(?:-feira)?|s[áa]bado";
-  const dayPattern = `hoje|amanh[ãa]|depois de amanh[ãa]|${weekdayPattern}|\\d{1,2}/\\d{1,2}(?:/\\d{4})?`;
-  const scheduledDate = new RegExp(`\\s+(?:(?:para\\s+)?(?:o\\s+)?dia\\s+|(?:para|no dia|na|no)\\s+)?(${dayPattern})(?:\\s+[àa]s?\\s+(.+))?$`, "i");
+  const months = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const monthPattern = months.join("|").replace("ç", "[çc]");
+  const writtenDate = `\\d{1,2} de (?:${monthPattern})(?: (?:de )?\\d{4})?`;
+  const dayPattern = `hoje|amanh[ãa]|depois de amanh[ãa]|${weekdayPattern}|${writtenDate}|\\d{1,2}/\\d{1,2}(?:/\\d{4})?`;
+  const prefix = "(?:(?:para |pra |no )?(?:o )?dia |para |pra |na |no )?";
+  const scheduledDate = new RegExp(` ${prefix}(${dayPattern})(?: [àa]s? (.+))?$`, "i");
+  const dateFirst = new RegExp(`^${prefix}(${dayPattern})(?: [àa]s? (\\S+))? (?:para|pra) (.+)$`, "i");
+
+  function orderSchedule(title) {
+    const match = dateFirst.exec(title);
+    if (!match) return title;
+    const [, day, earlyTime, description] = match;
+    const lateTime = / [àa]s? (\d\S*)$/i.exec(description);
+    if (earlyTime && lateTime) throw new Error("Encontrei dois horários. Qual deles devo usar?");
+    const time = earlyTime || lateTime?.[1];
+    const text = lateTime ? description.slice(0, lateTime.index) : description;
+    return text + " " + day + (time ? " às " + time : "");
+  }
+
   const relativeDate = /\s+(?:para )?daqui a (\d{1,4})\s+(minutos?|horas?)[.!]?$/i;
   const normalize = (text) => text.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{M}/gu, "");
 
@@ -28,7 +46,12 @@
     const hours = Number(time[1]);
     const minutes = Number(time[2] || time[3] || 0);
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
-    const day = normalize(dateText).replace(/-feira$/, "");
+    let day = normalize(dateText).replace(/-feira$/, "");
+    const written = /^(\d{1,2}) de ([a-z]+)(?: (?:de )?(\d{4}))?$/.exec(day);
+    if (written) {
+      const monthNumber = months.findIndex(name => normalize(name) === written[2]) + 1;
+      day = [written[1], monthNumber, written[3] || now.getFullYear()].join("/");
+    }
     const [dayOfMonth, month, year = now.getFullYear()] = day.split("/").map(Number);
     if (day.includes("/")) {
       date.setFullYear(year, month - 1, dayOfMonth);
@@ -67,9 +90,9 @@
 
     const creation = /^(?:adicionar|adicione|adiciona|criar|crie|cria|agendar|agende|anotar|anote)(?:\s*:\s*|\s+)(.*)$/i.exec(value);
     if (!creation) throw new Error(usage);
-    const content = creation[1].replace(/^(?:uma\s+)?tarefa(?:\s*:\s*|\s+|$)/i, "");
+    const content = creation[1].replace(/^(?:uma?\s+)?tarefa(?:\s*:\s*|\s+|$)/i, "");
     const notesMarker = /;\s*(?:nota(?:s)?|anota(?:ç[ãa]o|ç[õo]es|cao|coes))\s*:\s*/i.exec(content);
-    const title = (notesMarker ? content.slice(0, notesMarker.index) : content).trim();
+    const title = orderSchedule((notesMarker ? content.slice(0, notesMarker.index) : content).trim());
     const notes = notesMarker ? content.slice(notesMarker.index + notesMarker[0].length).trim() : "";
     if (notesMarker && !notes) throw new Error('Escreva a anotação depois de “; nota:”.');
 
