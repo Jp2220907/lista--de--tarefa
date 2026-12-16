@@ -4,6 +4,15 @@ O repositório contém tanto o aplicativo Windows/MCP quanto a página para o
 iPhone. A configuração vercel.json publica SOMENTE a pasta static.
 O Python, banco e sessão local não são parte do site público.
 
+## Atualização de arquivo e exclusão
+
+No projeto existente com notificações, execute apenas
+`supabase/04_arquivar_excluir_tarefas.sql` no SQL Editor antes do deploy e da
+atualização do notebook. O script adiciona o campo de arquivamento, restringe
+a exclusão ao proprietário e atualiza o agendamento de lembretes.
+Após publicar, teste com uma tarefa fictícia. Confira Arquivadas, restaure,
+exclua e toque em Desfazer em até 12 segundos na mesma página.
+
 ## Importar o repositório
 
 Depois do envio autorizado ao GitHub:

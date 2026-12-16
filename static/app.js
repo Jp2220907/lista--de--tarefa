@@ -31,7 +31,7 @@ function revealNotificationTask() {
   const url = new URL(location.href); url.searchParams.delete('task');
   history.replaceState(null, '', url.pathname + url.search);
   const task = tasks.find((item) => item.id === id);
-  if (!task) { showError(new Error('A tarefa deste aviso não está disponível na conta atual.')); return; }
+  if (!task || task.archived) { showError(new Error('A tarefa deste aviso não está disponível na conta atual.')); return; }
   search.value = ''; filter = 'all'; updateFilters();
   if (task.due_at) window.TaskCalendar.select(window.TaskCalendar.key(new Date(task.due_at)));
   render(); openEdit(task.id);
@@ -57,6 +57,7 @@ function toLocalInput(value) {
 }
 
 function visibleTask(task) {
+  if (Boolean(task.archived) !== (filter === "archived")) return false;
   if (window.TaskCalendar.activeDate && (!task.due_at || window.TaskCalendar.key(new Date(task.due_at)) !== window.TaskCalendar.activeDate)) return false;
   const query = search.value.trim().toLocaleLowerCase("pt-BR");
   if (!`${task.text} ${task.notes || ""}`.toLocaleLowerCase("pt-BR").includes(query)) return false;
@@ -79,11 +80,11 @@ function setText(selector, value) {
   if (element.textContent !== String(value)) element.textContent = value;
 }
 
-function updateOverview() {
+function updateOverview(active) {
   const now = new Date();
-  const completed = tasks.filter((task) => task.completed).length;
-  const today = tasks.filter((task) => task.due_at && new Date(task.due_at).toDateString() === now.toDateString()).length;
-  const counts = { all: tasks.length, today, pending: tasks.length - completed, completed };
+  const completed = active.filter((task) => task.completed).length;
+  const today = active.filter((task) => task.due_at && new Date(task.due_at).toDateString() === now.toDateString()).length;
+  const counts = { archived: tasks.length - active.length, all: active.length, today, pending: active.length - completed, completed };
   document.querySelectorAll("[data-count]").forEach((element) => {
     element.textContent = counts[element.dataset.count];
   });
@@ -91,14 +92,14 @@ function updateOverview() {
   setText("#stat-today", today);
   setText("#stat-completed", completed);
   setText("#visible-count", tasks.filter(visibleTask).length);
-  const percent = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
+  const percent = active.length ? Math.round(completed / active.length * 100) : 0;
   setText("#progress-value", `${percent}%`);
   document.querySelector("#progress-ring").setAttribute("stroke-dashoffset", String(320.442 * (1 - percent / 100)));
-  setText("#progress-description", tasks.length ? `${completed} de ${tasks.length} ${tasks.length === 1 ? "tarefa concluída" : "tarefas concluídas"}.` : "Adicione uma tarefa para começar.");
+  setText("#progress-description", active.length ? `${completed} de ${active.length} ${active.length === 1 ? "tarefa concluída" : "tarefas concluídas"}.` : "Adicione uma tarefa para começar.");
   const date = document.querySelector("#current-date");
   date.textContent = now.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "long" });
   date.dateTime = toLocalInput(now.toISOString()).split("T")[0];
-  const upcoming = tasks.filter((task) => !task.completed && task.due_at && new Date(task.due_at) >= now)
+  const upcoming = active.filter((task) => !task.completed && task.due_at && new Date(task.due_at) >= now)
     .sort((a, b) => new Date(a.due_at) - new Date(b.due_at)).slice(0, 3);
   const signature = JSON.stringify(upcoming);
   document.querySelector("#upcoming-empty").hidden = upcoming.length > 0;
@@ -133,7 +134,11 @@ function updateOverview() {
 
 // Serialize reads and writes so an older poll cannot overwrite a new action.
 function enqueue(operation) {
-  const result = requestQueue.then(operation);
+  const context = window.TaskConnection.state.context;
+  const result = requestQueue.then(() => {
+    if (context !== window.TaskConnection.state.context) throw new Error("A conta mudou. Confira a conta atual.");
+    return operation();
+  });
   requestQueue = result.catch(() => {});
   return result;
 }
@@ -187,14 +192,26 @@ function render() {
       const notes = document.createElement("p");
       notes.className = "task-notes";
       meta.append(due, notes);
-      row.append(label, edit, meta);
+      const tools = document.createElement("div");
+      tools.className = "task-tools";
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "edit-button more-button";
+      more.textContent = "⋯";
+      more.setAttribute("aria-haspopup", "dialog");
+      more.addEventListener("click", () => openActions(task.id));
+      tools.append(edit, more);
+      row.append(label, tools, meta);
       rows.set(task.id, row);
     }
     const checkbox = row.querySelector("input");
     const text = row.querySelector(".task-text");
     if (text.textContent !== task.text) text.textContent = task.text;
     if (!saving.has(task.id)) checkbox.checked = task.completed;
-    checkbox.disabled = saving.has(task.id);
+    checkbox.disabled = task.archived || saving.has(task.id);
+    row.querySelector(".edit-button").hidden = Boolean(task.archived);
+    row.querySelector(".more-button").disabled = saving.has(task.id);
+    row.querySelector(".more-button").setAttribute("aria-label", "Opções de " + task.text);
     row.classList.toggle("is-completed", task.completed);
     row.classList.toggle("is-saving", saving.has(task.id));
     row.hidden = !visibleTask(task);
@@ -211,8 +228,9 @@ function render() {
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
   });
 
-  const completed = tasks.filter((task) => task.completed).length;
-  const pending = tasks.length - completed;
+  const active = tasks.filter(task => !task.archived);
+  const completed = active.filter(task => task.completed).length;
+  const pending = active.length - completed;
   document.querySelector("#pending-count").textContent = `${pending} ${pending === 1 ? "pendente" : "pendentes"}`;
   document.querySelector("#completed-count").textContent = `${completed} ${completed === 1 ? "concluída" : "concluídas"}`;
   emptyState.hidden = tasks.some(visibleTask);
@@ -225,27 +243,148 @@ function render() {
     emptyDescription.textContent = "Adicione sua primeira tarefa no campo acima.";
   }
   list.setAttribute("aria-busy", String(!loaded));
-  updateOverview();
-  window.TaskCalendar.update(tasks);
+  if (loaded && emptyState.hidden === false && filter === "archived" && !search.value) {
+    emptyTitle.textContent = "Nenhuma tarefa arquivada";
+    emptyDescription.textContent = "Use o menu ⋯ de uma tarefa para arquivá-la.";
+  }
+  updateOverview(active);
+  window.TaskCalendar.update(active);
 }
+
+const actions = document.querySelector("#task-actions");
+const archiveAction = document.querySelector("#archive-action");
+const deleteAction = document.querySelector("#delete-action");
+const cancelAction = document.querySelector("#cancel-action");
+const undoNotice = document.querySelector("#undo-notice");
+const undoButton = undoNotice.querySelector("button");
+let undoTimer;
+
+function clearUndo() {
+  clearTimeout(undoTimer);
+  undoNotice.hidden = true;
+  undoButton.onclick = null;
+}
+
+function openActions(id) {
+  const task = tasks.find(item => item.id === id);
+  if (!task || saving.has(id)) return;
+  const context = window.TaskConnection.state.context;
+  setText("#action-name", task.text);
+  setText("#action-title", "Opções da tarefa");
+  archiveAction.hidden = false;
+  archiveAction.textContent = task.archived ? "Restaurar" : "Arquivar";
+  deleteAction.classList.remove("confirming");
+  deleteAction.textContent = "Excluir";
+  cancelAction.onclick = () => actions.close();
+  archiveAction.onclick = () => {
+    actions.close();
+    changeTask(task, task.archived ? "restore" : "archive", context);
+  };
+  deleteAction.onclick = () => {
+    setText("#action-title", "Excluir esta tarefa?");
+    archiveAction.hidden = true;
+    deleteAction.textContent = "Confirmar exclusão";
+    deleteAction.classList.add("confirming");
+    cancelAction.focus();
+    deleteAction.onclick = () => {
+      actions.close();
+      changeTask(task, "delete", context);
+    };
+  };
+  actions.showModal();
+}
+
+function offerUndo(task, action, context) {
+  clearUndo();
+  const messages = { archive: "Tarefa arquivada", restore: "Tarefa restaurada", delete: "Tarefa excluída" };
+  setText("#undo-notice span", messages[action]);
+  const reverse = { archive: "restore", restore: "archive", delete: "undelete" };
+  undoButton.onclick = () => changeTask(task, reverse[action], context, true);
+  undoNotice.hidden = false;
+  undoTimer = setTimeout(clearUndo, 12000);
+}
+
+async function changeTask(task, action, context, undo = false) {
+  const id = task.id;
+  if (saving.has(id) || context !== window.TaskConnection.state.context) return;
+  saving.add(id);
+  clearError();
+  if (undo) {
+    clearTimeout(undoTimer);
+    undoButton.disabled = true;
+  }
+  render();
+  try {
+    await enqueue(async () => {
+      let path = "/api/tasks/" + encodeURIComponent(id);
+      let method = "PATCH";
+      let body = JSON.stringify({ archived: action === "archive" });
+      if (action === "delete") {
+        method = "DELETE";
+        body = undefined;
+      } else if (action === "undelete") {
+        method = "POST";
+        path = "/api/tasks/restore";
+        body = JSON.stringify(task);
+      }
+      const data = await request(path, { method, body, expectedContext: context });
+      if (context !== window.TaskConnection.state.context) return;
+      tasks = tasks.filter(item => item.id !== id);
+      if (action !== "delete") {
+        tasks.push(data.task);
+        tasks.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+      }
+      if (undo) clearUndo();
+      else offerUndo(data.task, action, context);
+    });
+  } catch (error) {
+    if (context === window.TaskConnection.state.context) showError(error);
+  } finally {
+    undoButton.disabled = false;
+    saving.delete(id);
+    render();
+  }
+}
+
+let lastWrite = null;
+function updateSync(readFailed = false) {
+  const mode = window.TaskConnection.state.mode;
+  const cloud = mode === "cloud";
+  let message = cloud ? "Sincronizado com a nuvem" : "Salvo no notebook";
+  if (!loaded) message = "Conectando…";
+  if (cloud && lastWrite === "saved") message = "Salvo na nuvem";
+  if (readFailed) message = "Falha ao atualizar · tentando novamente";
+  if (lastWrite === "pending") message = cloud ? "Sincronizando…" : "Salvando no notebook…";
+  if (lastWrite === "failed") message = "Salvamento não confirmado";
+  const offline = cloud && !navigator.onLine;
+  if (offline) message = lastWrite === "failed" ? "Sem conexão · salvamento não confirmado" : "Sem conexão · aguardando rede";
+  if (mode === "signed-out") message = "Entre para sincronizar";
+  setText("#sync-status", message);
+  syncStatus.classList.toggle("is-offline", offline || readFailed || lastWrite === "failed");
+}
+
+window.addEventListener("task-write", event => {
+  lastWrite = event.detail;
+  updateSync();
+});
+window.addEventListener("offline", () => updateSync());
+window.addEventListener("online", () => refresh());
 
 async function refresh() {
   if (refreshPending) return;
   refreshPending = true;
   try {
     await enqueue(async () => {
-      const data = await request("/api/tasks");
+      const data = await request("/api/all-tasks");
       if (!Array.isArray(data.tasks)) throw new Error("A lista recebida não é válida. Tente novamente.");
       tasks = data.tasks;
       loaded = true;
-      if (syncStatus.textContent !== "Lista atualizada") syncStatus.textContent = "Lista atualizada";
-      syncStatus.classList.remove("is-offline");
+      updateSync();
       render();
       revealNotificationTask();
     });
   } catch (error) {
-    if (syncStatus.textContent !== "Sem conexão") syncStatus.textContent = "Sem conexão";
-    syncStatus.classList.add("is-offline");
+    updateSync(true);
     if (!loaded) {
       emptyTitle.textContent = "Não foi possível carregar a lista";
       emptyDescription.textContent = "Vamos tentar conectar novamente em instantes.";
@@ -327,6 +466,7 @@ function updateFilters() {
     button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
   });
   const views = {
+    archived: ["Arquivadas", "Arquivadas", "Restaure uma tarefa para voltar a receber lembretes."],
     all: ["Minhas tarefas", "Todas as tarefas", "Um lugar para organizar o dia e tirar as ideias do papel."],
     today: ["Meu dia", "Hoje", "Tudo o que tem data marcada para hoje, em um só lugar."],
     pending: ["Para fazer", "Pendentes", "Uma tarefa de cada vez. Você escolhe o próximo passo."],
@@ -413,8 +553,12 @@ window.listActions = {
 window.addEventListener("task-account-changed", () => {
   // Limpa a lista anterior antes de carregar dados de outra conta/fonte.
   tasks = [];
+  actions.close();
+  clearUndo();
+  lastWrite = null;
   window.TaskCalendar.reset();
   loaded = false;
+  updateSync();
   search.value = "";
   filter = "all";
   updateFilters();
@@ -423,7 +567,7 @@ window.addEventListener("task-account-changed", () => {
   clearError();
   if (dialog.open) dialog.close();
   render();
-  enqueue(async () => {}).then(refresh);
+  requestQueue.then(refresh);
 });
 window.TaskConnection.ready.then(refresh).catch(showError);
 setInterval(() => {

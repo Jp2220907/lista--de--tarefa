@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 from store import TaskStore
 
-FIELDS = 'id,text,notes,completed,due_at,created_at'
+FIELDS = 'id,text,notes,completed,due_at,created_at,archived'
 CONFIG = Path(__file__).resolve().parent / 'static' / 'cloud-config.json'
 _GUARD = threading.RLock()
 
@@ -237,13 +237,13 @@ class CloudTasks:
         token = self.account.token(self.context)
         return self.account.api.call(method, '/rest/v1/tasks?' + query, data, token)
 
-    def list_tasks(self):
+    def list_tasks(self, include_archived=False):
         tasks, offset = [], 0
         while True:
             page = self.call('GET', f'select={FIELDS}&order=created_at.asc,id.asc&limit=1000&offset={offset}')
             if not isinstance(page, list):
                 raise CloudError('O Supabase retornou uma lista inválida.')
-            tasks.extend(page)
+            tasks.extend(t for t in page if include_archived or not t.get('archived'))
             if len(page) < 1000:
                 return tasks
             offset += len(page)
@@ -253,6 +253,19 @@ class CloudTasks:
         result = self.call('POST', 'select=' + FIELDS, fields)
         if not result:
             raise CloudError('Não foi possível confirmar o salvamento da tarefa.')
+        return result[0]
+
+    def restore_task(self, task):
+        snapshot = TaskStore.snapshot(task)
+        result = self.call('POST', 'select=' + FIELDS, snapshot)
+        if not result:
+            raise CloudError('Não foi possível confirmar a restauração.')
+        return result[0]
+
+    def delete_task(self, task_id):
+        result = self.call('DELETE', f'id=eq.{UUID(task_id)}&select={FIELDS}')
+        if not result:
+            raise KeyError(task_id)
         return result[0]
 
     def update_task(self, task_id, changes):
@@ -297,10 +310,10 @@ class SharedTasks:
         remote = self.selected(context)
         if not isinstance(remote, CloudTasks):
             raise ValueError('Entre na conta antes de importar tarefas.')
-        known = {task['id']: task for task in remote.list_tasks()}
+        known = {task['id']: task for task in remote.list_tasks(include_archived=True)}
         created = skipped = 0
         # Importação repetível e não destrutiva: registros existentes nunca são sobrescritos.
-        for task in self.local.list_tasks():
+        for task in self.local.list_tasks(include_archived=True):
             if task['id'] in known:
                 skipped += 1
                 continue

@@ -121,13 +121,14 @@ class SupabaseFixture:
                     if parsed.path != '/rest/v1/tasks':
                         return self.reply(404, {'code': 'not_found'})
                     allowed = {'id', 'text', 'notes', 'completed', 'due_at', 'created_at'} if self.command == 'POST' else {'text', 'notes', 'completed', 'due_at'}
+                    allowed.add('archived')
                     if self.command != 'GET' and set(body) - allowed:
                         return self.reply(403, {'code': 'forbidden_column'})
                     if self.command == 'POST':
                         key = body.get('id', str(uuid4()))
                         if key in owner.rows:
                             return self.reply(409, {'code': '23505'})
-                        row = {'id': key, 'text': body['text'], 'notes': '', 'completed': False, 'due_at': None,
+                        row = {'id': key, 'archived': False, 'text': body['text'], 'notes': '', 'completed': False, 'due_at': None,
                                'created_at': datetime.now(timezone.utc).isoformat(), **body, 'user_id': user['id']}
                         owner.rows[key] = row
                         result = [row]
@@ -138,6 +139,9 @@ class SupabaseFixture:
                             result = [row for row in result if row['id'] == key]
                         if self.command == 'PATCH':
                             for row in result: row.update(body)
+                        if self.command == 'DELETE':
+                            for row in result:
+                                del owner.rows[row['id']]
                         offset = int(query.get('offset', ['0'])[0]); limit = int(query.get('limit', ['1000'])[0])
                         result = sorted(result, key=lambda row: (row['created_at'], row['id']))[offset:offset+limit]
                     keys = query.get('select', ['id,text,notes,completed,due_at,created_at'])[0].split(',')

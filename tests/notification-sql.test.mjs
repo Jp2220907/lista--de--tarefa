@@ -85,3 +85,27 @@ test('SQL de agendamento: guarda segredo no Vault e ativa somente um job', async
     await assert.rejects(() => db.query('select public.configure_task_notification_schedule($1,$2)',['https://fixture.supabase.co',secret]), /permission denied/);
   } finally { await db.close(); }
 });
+
+test('Arquivo suspende avisos e só o proprietário pode excluir', async () => {
+  const db = await database();
+  try {
+    const owner = randomUUID(), other = randomUUID(), task = randomUUID();
+    await db.query('insert into auth.users values ($1), ($2)', [owner, other]);
+    await db.query("insert into public.tasks(id,user_id,text,due_at,created_at) values ($1,$2,'Teste',now(),now()-interval '1 day')", [task, owner]);
+    await db.query("insert into public.task_push_subscriptions(user_id,endpoint,p256dh,auth,created_at) values ($1,'https://web.push.apple.com/a',$2,$3,now()-interval '1 day')", [owner,'A'.repeat(87),'A'.repeat(22)]);
+    const migration = await readFile(new URL('../supabase/04_arquivar_excluir_tarefas.sql', import.meta.url), 'utf8');
+    await db.exec(migration);
+    await db.exec(migration);
+    await db.exec('set role authenticated');
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [other]);
+    assert.equal((await db.query('delete from tasks where id=$1 returning id',[task])).rows.length, 0);
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+    assert.equal((await db.query('update tasks set archived=true returning id')).rows.length, 1);
+    await db.exec('reset role');
+    assert.equal((await db.query('select * from claim_task_notifications()')).rows.length, 0);
+    await db.exec('set role authenticated; update tasks set archived=false; reset role');
+    assert.equal((await db.query('select * from claim_task_notifications()')).rows.length, 0);
+    await db.exec('set role authenticated');
+    assert.equal((await db.query('delete from tasks returning id')).rows.length, 1);
+  } finally { await db.close(); }
+});

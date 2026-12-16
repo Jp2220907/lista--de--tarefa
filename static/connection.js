@@ -3,7 +3,7 @@
 // sessão com o MCP. Em ambos os casos, a chave administrativa não é utilizada.
 window.TaskConnection = (() => {
   const desktop = ["localhost", "127.0.0.1"].includes(location.hostname);
-  const fields = "id,text,notes,completed,due_at,created_at";
+  const fields = "id,text,notes,completed,due_at,created_at,archived";
   let state = { mode: desktop ? "local" : "signed-out", context: desktop ? "local" : "signed-out", email: "", local_count: 0, desktop };
   let client;
   const listeners = new Set();
@@ -85,6 +85,23 @@ window.TaskConnection = (() => {
   })();
 
   async function request(path, options = {}) {
+    if (!options.method || options.method === "GET") return performRequest(path, options);
+    const context = options.expectedContext ?? state.context;
+    function report(phase) {
+      if (context === state.context) window.dispatchEvent(new CustomEvent("task-write", { detail: phase }));
+    }
+    report("pending");
+    try {
+      const result = await performRequest(path, { ...options, expectedContext: context });
+      report("saved");
+      return result;
+    } catch (error) {
+      report("failed");
+      throw error;
+    }
+  }
+
+  async function performRequest(path, options) {
     await ready;
     const { expectedContext, ...requestOptions } = options;
     if (expectedContext !== undefined && expectedContext !== state.context) {
@@ -112,7 +129,7 @@ window.TaskConnection = (() => {
     }
     const authorize = (query) => token ? query.setHeader("Authorization", `Bearer ${token}`) : query;
     let result;
-    if (method === "GET" && path === "/api/tasks") {
+    if (method === "GET" && ["/api/tasks", "/api/all-tasks"].includes(path)) {
       const tasks = [];
       for (let offset = 0; ; offset += 1000) {
         result = await authorize(client.from("tasks").select(fields).order("created_at").order("id").range(offset, offset + 999));
@@ -121,12 +138,15 @@ window.TaskConnection = (() => {
         if (result.data.length < 1000) break;
       }
       if (expected !== state.context) throw new Error("A conta mudou. A lista será recarregada.");
-      return { tasks };
+      return { tasks: path === "/api/tasks" ? tasks.filter(task => !task.archived) : tasks };
     }
     const data = JSON.parse(requestOptions.body || "{}");
-    if (method === "POST" && path === "/api/tasks") result = await authorize(client.from("tasks").insert(data).select(fields).single());
+    if (method === "POST" && ["/api/tasks", "/api/tasks/restore"].includes(path)) result = await authorize(client.from("tasks").insert(data).select(fields).single());
     else if (method === "PATCH" && path.startsWith("/api/tasks/")) result = await authorize(client.from("tasks").update(data).eq("id", decodeURIComponent(path.slice(11))).select(fields).single());
-    else throw new Error("Operação indisponível.");
+    else if (method === "DELETE" && path.startsWith("/api/tasks/")) {
+      const id = decodeURIComponent(path.slice(11));
+      result = await authorize(client.from("tasks").delete().eq("id", id).select(fields).single());
+    } else throw new Error("Operação indisponível.");
     if (result.error) throw sdkError(result.error);
     if (expected !== state.context) throw new Error("A conta mudou. Confira o resultado antes de repetir a ação.");
     return { task: result.data };

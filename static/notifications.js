@@ -34,13 +34,22 @@
     }
   }
 
+  function blockedMessage() {
+    if (ios()) return 'Notificações bloqueadas. Vá a Ajustes → Notificações → Minha lista e ative Permitir Notificações. Reabra o app pela Tela de Início.';
+    if (/Chrome\//.test(navigator.userAgent) && !/Edg|OPR/.test(navigator.userAgent)) {
+      const settings = /Android/.test(navigator.userAgent) ? 'Permissões' : 'Configurações do site';
+      return 'Notificações bloqueadas. No Chrome, toque no ícone à esquerda do endereço → ' + settings + ' → Notificações → Permitir. Recarregue a página e abra Avisos.';
+    }
+    return 'Notificações bloqueadas. Nas permissões deste site, escolha Notificações → Permitir e recarregue a página.';
+  }
+
   async function inspect() {
     config = null;
     enableButton.disabled = true; disableButton.hidden = true;
     checkButton.hidden = false;
     if (api.state.desktop) { message('Para receber avisos, abra a versão online do app neste aparelho.'); checkButton.hidden = true; return; }
     if (api.state.mode !== 'cloud') { message('Entre na conta para configurar os avisos.'); checkButton.hidden = true; return; }
-    if (ios() && !standalone()) { message('No iPhone, abra o app instalado na Tela de Início para ativar notificações.'); checkButton.hidden = true; return; }
+    if (ios() && !standalone()) { message('No iPhone, abra o site no Safari e toque em Compartilhar → Adicionar à Tela de Início → Adicionar. Abra o ícone, entre na conta e toque em Avisos → Ativar neste aparelho.'); checkButton.hidden = true; return; }
     if (!supported()) { message('Este navegador não oferece notificações push. No iPhone, é necessário iOS 16.4 ou superior e o app instalado.'); checkButton.hidden = true; return; }
     try {
       const owner = await preferences.read();
@@ -50,7 +59,7 @@
       disableButton.hidden = !linked;
       config = await api.notificationConfig();
       if (!config.ready) { message('O agendamento no Supabase ainda precisa ser ativado. Depois toque em Verificar serviço.'); return; }
-      if (Notification.permission === 'denied') { message('As notificações foram bloqueadas. Libere-as nas configurações do aparelho para continuar.'); return; }
+      if (Notification.permission === 'denied') { message(blockedMessage()); return; }
       if (linked) {
         const record = await api.findPushSubscription(subscription.endpoint);
         if (record?.id === owner.subscription_id) { message('Ativadas neste aparelho: dez minutos antes e no horário.'); return; }
@@ -99,7 +108,11 @@
     busy = true; enableButton.disabled = true; checkButton.disabled = true;
     let subscription;
     try {
-      if (await permission !== 'granted') { message('Os avisos não foram ativados. Você pode permitir depois nas configurações do aparelho.'); return; }
+      if (await permission !== 'granted') {
+        enableButton.disabled = Notification.permission === 'denied';
+        message(enableButton.disabled ? blockedMessage() : 'Toque em Ativar neste aparelho para tentar novamente.');
+        return;
+      }
       await enqueue(async () => {
         if (api.state.user_id !== user) throw new Error('A conta mudou. Ative os avisos novamente.');
         const registration = await activateWorker();

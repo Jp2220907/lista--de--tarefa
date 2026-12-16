@@ -74,7 +74,7 @@ def make_server(port=8765, db_path=None, cloud_api=None):
             return data
 
         def _account_status(self):
-            return {**store.account.status(), 'local_count': len(store.local.list_tasks()), 'desktop': True}
+            return {**store.account.status(), 'local_count': len(store.local.list_tasks(include_archived=True)), 'desktop': True}
 
         def _context(self):
             status = store.account.status()
@@ -86,9 +86,9 @@ def make_server(port=8765, db_path=None, cloud_api=None):
         def _get(self, path):
             if path == '/api/account':
                 self._send(200, self._account_status())
-            elif path == '/api/tasks':
+            elif path in ('/api/tasks', '/api/all-tasks'):
                 selected = store.selected(self._context())
-                self._send(200, {'tasks': selected.list_tasks()})
+                self._send(200, {'tasks': selected.list_tasks(include_archived=path == '/api/all-tasks')})
             elif path in FILES:
                 filename, mime = FILES[path]
                 self._send(200, (STATIC / filename).read_bytes(), mime)
@@ -118,6 +118,10 @@ def make_server(port=8765, db_path=None, cloud_api=None):
                 if 'text' not in data or set(data) - {'text', 'notes', 'due_at'}:
                     raise ValueError('Informe texto e, opcionalmente, anotações e data.')
                 self._send(201, {'task': selected.add_task(**data)})
+            elif self.command == 'POST' and path == '/api/tasks/restore':
+                self._send(201, {'task': store.selected(self._context()).restore_task(self._body())})
+            elif self.command == 'DELETE' and path.startswith('/api/tasks/'):
+                self._send(200, {'task': store.selected(self._context()).delete_task(path[len('/api/tasks/'):])})
             elif self.command == 'PATCH' and path.startswith('/api/tasks/'):
                 selected = store.selected(self._context())
                 self._send(200, {'task': selected.update_task(path[len('/api/tasks/'):], self._body())})
@@ -144,6 +148,7 @@ def make_server(port=8765, db_path=None, cloud_api=None):
 
         do_GET = _dispatch
         do_POST = _dispatch
+        do_DELETE = _dispatch
         do_PATCH = _dispatch
 
     return ThreadingHTTPServer(('127.0.0.1', port), Handler)

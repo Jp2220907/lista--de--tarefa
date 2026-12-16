@@ -108,9 +108,9 @@ textarea { display: block; resize: vertical; }
 .empty-symbol svg { width: 29px; height: 29px; }
 #empty-title { font-size: 13px; font-weight: 600; margin: 0; }
 #empty-description { font-size: 11px; color: #859188; line-height: 1.7; margin: 8px 0 0; max-width: 300px; }
-.list-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding: 14px 23px; font-size: 9px; color: #8b978f; }
+.list-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding: 14px 23px; font-size: 9px; color: #8b978f; }
 .counts { display: flex; flex-wrap: wrap; gap: 7px; }.count-divider { color: #bcc5be; }
-.sync-status { white-space: nowrap; }.sync-status::before { content: ''; display: inline-block; width: 5px; height: 5px; background: #9eb8a2; margin-right: 5px; border-radius: 50%; }.sync-status.is-offline { color: #a56b46; }.sync-status.is-offline::before { background: #c39879; }
+.sync-status { white-space: normal; }.sync-status::before { content: ''; display: inline-block; width: 5px; height: 5px; background: #9eb8a2; margin-right: 5px; border-radius: 50%; }.sync-status.is-offline { color: #a56b46; }.sync-status.is-offline::before { background: #c39879; }
 .progress-card { padding: 24px 20px 19px; text-align: center; background: #f3f7ef; border-color: #e5ecdf; }
 .progress-card .eyebrow { font-size: 8px; letter-spacing: 1.4px; color: #8b9b82; margin-bottom: 9px; }
 .progress-card h2 { font-size: 15px; font-weight: 600; }
@@ -277,3 +277,19 @@ dialog .error-message { margin-top: 16px; }
 }
 #assistant-button:active { box-shadow: inset 0 2px 4px #173e2c48, 0 2px 6px #173e2c26; }
 .page-footer { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+
+.task-tools { display: flex; align-items: center; margin: 8px 8px 0 0; }
+.task-tools .edit-button { margin: 0; min-height: 44px; }
+.task-tools .more-button { font-size: 21px; width: 44px; }
+#action-name { overflow-wrap: anywhere; margin-top: 12px; }
+#task-actions button { min-height: 44px; }
+#delete-action { color: #a82c25; }
+#delete-action.confirming { background: #a82c25; color: white; }
+#undo-notice {
+  position: fixed; z-index: 50; bottom: calc(18px + env(safe-area-inset-bottom));
+  left: 50%; transform: translateX(-50%); display: flex; align-items: center;
+  gap: 12px; padding: 6px 14px; background: #203d34; color: white;
+  border-radius: 12px; max-width: calc(100% - 24px); width: max-content; font-size: 14px;
+}
+#undo-notice button { background: transparent; color: #b9f5cd; border: 0; min-height: 44px; font-weight: bold; }
+@media (max-width: 540px) { .filters { flex-wrap: wrap; } }
