@@ -5,13 +5,13 @@
   const dialog = document.querySelector("#assistant-dialog");
   const input = document.querySelector("#assistant-command");
   const send = document.querySelector("#send-assistant");
-  const confirm = document.querySelector("#confirm-assistant");
-  const response = document.querySelector("#assistant-response");
-  const previewNotes = document.querySelector("#assistant-preview-notes");
-  const results = document.querySelector("#assistant-results");
-  const usage = 'Tente “Adicionar pagar a internet amanhã às 9h” ou “Mostrar tarefas de hoje”.';
-  let draft = null;
+  const log = document.querySelector("#chat-log");
+  const clear = document.querySelector("#clear-chat");
+  const usage = 'Posso consultar sua agenda, criar tarefas e atualizar o que você já fez. Experimente “O que tenho hoje?”, “Me lembre de pagar a internet amanhã às 9h” ou “Concluir pagar a internet”.';
+  let pending = null;
+  let selection = [];
   let busy = false;
+  let generation = 0;
 
   const weekdays = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
   const weekdayPattern = "domingo|(?:segunda|ter[çc]a|quarta|quinta|sexta)(?:-feira)?|s[áa]bado";
@@ -84,6 +84,9 @@
       due_at = new Date(now.getTime() + minutes * 60_000).toISOString();
       text = title.slice(0, relative.index).trim();
     } else if (schedule) {
+      if (!schedule[2] && title.slice(0, schedule.index).trim()) {
+        return { missingTime: true, value, day: schedule[1] };
+      }
       due_at = resolveDate(schedule[1], schedule[2], now);
       text = title.slice(0, schedule.index).trim();
     } else if (/\bdaqui a\b|\s+[àa]s?\s+\d/i.test(title)) {
@@ -93,146 +96,224 @@
     return { task: { text, due_at, notes } };
   }
 
-  function clearResult() {
-    draft = null;
-    confirm.hidden = true;
-    response.textContent = "";
-    previewNotes.textContent = "";
-    previewNotes.hidden = true;
-    results.replaceChildren();
-    results.hidden = true;
+  const formatDate = value => new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  const describe = task => task.text + (task.due_at ? " · " + formatDate(task.due_at) : " · sem data");
+
+  function say(text, mine = false) {
+    const bubble = document.createElement("p");
+    bubble.textContent = text;
+    if (mine) bubble.className = "mine";
+    bubble.setAttribute("aria-label", (mine ? "Você. " : "Assistente. ") + text);
+    log.append(bubble);
+    while (log.children.length > 60) log.firstElementChild.remove();
+    log.scrollTop = log.scrollHeight;
   }
 
-  function setBusy(value) {
-    busy = value;
-    send.disabled = value;
-    confirm.disabled = value;
-    input.readOnly = value;
-  }
-
-  const formatDate = (value) => new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-
-  function selectTask(tasks, command, context) {
-    const matches = tasks.filter((task) => normalize(task.text).includes(command.query || command.noteQuery));
-    function display(task) {
-      if (context !== connection.state.context) return;
-      clearResult();
-      if (command.query) {
-        if (task.completed === command.completed) {
-          response.textContent = `“${task.text}” já está ${task.completed ? "concluída" : "pendente"}.`;
-          return;
-        }
-        draft = { task, completed: command.completed, context };
-        response.textContent = `${command.completed ? "Concluir" : "Reabrir"} “${task.text}”${task.due_at ? ` (${formatDate(task.due_at)})` : ""}?`;
-        confirm.textContent = command.completed ? "Confirmar conclusão" : "Confirmar reabertura";
-        confirm.hidden = false;
-        return;
-      }
-      response.textContent = task.notes?.trim()
-        ? `Anotação de “${task.text}”` : `“${task.text}” ainda não tem anotação.`;
-      previewNotes.textContent = task.notes || "";
-      previewNotes.hidden = !task.notes?.trim();
-    }
-    if (matches.length === 1) return display(matches[0]);
-    if (!matches.length) {
-      response.textContent = "Nenhuma tarefa encontrada com esse nome.";
-      return;
-    }
-    response.textContent = "Qual destas tarefas?";
-    for (const task of matches) {
+  function options(labels) {
+    const group = document.createElement("div");
+    group.className = "chat-options";
+    for (const label of labels) {
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = `${task.text} · ${task.completed ? "Concluída" : "Pendente"}${task.due_at ? ` · ${formatDate(task.due_at)}` : ""}`;
-      button.addEventListener("click", () => display(task));
-      const item = document.createElement("li");
-      item.append(button);
-      results.append(item);
+      button.textContent = label;
+      if (label.startsWith("Confirmar")) button.className = "primary-button";
+      button.onclick = () => submit(label);
+      group.append(button);
     }
-    results.hidden = false;
+    log.append(group);
+    log.scrollTop = log.scrollHeight;
   }
 
-  function showTasks(tasks, view) {
-    const date = new Date();
-    if (view === "amanha") date.setDate(date.getDate() + 1);
-    const dueDay = date.toDateString();
-    const matching = tasks.filter((task) => {
-      if (view === "pendentes") return !task.completed;
-      if (view === "concluidas") return task.completed;
-      if (view === "hoje" || view === "amanha") return task.due_at && new Date(task.due_at).toDateString() === dueDay;
-      return true;
-    });
-    response.textContent = matching.length
-      ? `${matching.length} ${matching.length === 1 ? "tarefa encontrada" : "tarefas encontradas"}.${matching.length > 10 ? " Mostrando as primeiras 10." : ""}`
-      : "Nenhuma tarefa encontrada.";
-    matching.slice(0, 10).forEach((task) => {
-      const item = document.createElement("li");
-      item.textContent = `${task.text} · ${task.completed ? "Concluída" : "Pendente"}${task.due_at ? ` · ${formatDate(task.due_at)}` : ""}`;
-      results.append(item);
-    });
-    results.hidden = !matching.length;
-  }
-
-  document.querySelector("#assistant-button").addEventListener("click", () => dialog.showModal());
-  document.querySelector("#close-assistant").addEventListener("click", () => dialog.close());
-  input.addEventListener("input", clearResult);
-
-  window.addEventListener("task-account-changed", () => {
+  function reset() {
+    generation++;
+    selection = [];
+    pending = null;
     input.value = "";
-    clearResult();
-    if (dialog.open) dialog.close();
-  });
+    log.replaceChildren();
+    say("Oi! Quer organizar seu dia? Posso mostrar seus próximos compromissos ou anotar uma tarefa.");
+  }
 
-  document.querySelector("#assistant-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (busy) return;
-    clearResult();
-    setBusy(true);
-    try {
-      const command = parse(input.value);
-      await connection.ready;
-      const { mode, context } = connection.state;
-      if (mode === "signed-out") throw new Error("Entre na sua conta para usar o assistente.");
-      if (command.task) {
-        draft = { task: command.task, context };
-        confirm.textContent = "Confirmar criação";
-        response.textContent = `Criar “${draft.task.text}” ${draft.task.due_at ? `para ${formatDate(draft.task.due_at)}` : "sem data marcada"}?`;
-        if (draft.task.notes) {
-          previewNotes.textContent = `Anotação: ${draft.task.notes}`;
-          previewNotes.hidden = false;
-        }
-        confirm.hidden = false;
-        return;
-      }
-      const data = await window.listActions.run(() => connection.request("/api/tasks", { expectedContext: context }));
-      if (context !== connection.state.context) return;
-      if (command.query || command.noteQuery) selectTask(data.tasks, command, context);
-      else showTasks(data.tasks, command.view);
-    } catch (error) {
-      response.textContent = error.message;
-    } finally {
-      setBusy(false);
-    }
-  });
-
-  confirm.addEventListener("click", async () => {
-    if (!draft || busy) return;
-    const { task, completed, context } = draft;
+  function propose(task, completed) {
     const creating = completed === undefined;
-    clearResult();
-    setBusy(true);
-    try {
-      await window.listActions.run(() => connection.request(creating ? "/api/tasks" : `/api/tasks/${encodeURIComponent(task.id)}`, {
-        method: creating ? "POST" : "PATCH", body: JSON.stringify(creating ? task : { completed }), expectedContext: context,
-      }));
-      if (context === connection.state.context) {
-        input.value = "";
-        response.textContent = `Tarefa “${task.text}” ${creating ? "criada" : completed ? "concluída" : "reaberta"}.`;
-        window.listActions.refresh();
-      }
-    } catch (error) {
-      if (context === connection.state.context) response.textContent = error.message;
-    } finally {
-      setBusy(false);
+    if (!creating && task.completed === completed) {
+      say("“" + task.text + "” já está " + (completed ? "concluída." : "pendente."));
+      return;
     }
+    pending = { task, completed };
+    const verb = creating ? "Criar" : completed ? "Concluir" : "Reabrir";
+    say(verb + " “" + describe(task) + "”?" + (creating && task.notes ? "\n" + task.notes : ""));
+    options(["Confirmar " + (creating ? "criação" : completed ? "conclusão" : "reabertura"), "Cancelar"]);
+  }
+
+  function showList(tasks, view) {
+    const now = new Date();
+    const day = new Date(now);
+    if (view === "amanha") day.setDate(day.getDate() + 1);
+    const matches = tasks.filter(task => {
+      switch (view) {
+        case "hoje":
+        case "amanha": return task.due_at && new Date(task.due_at).toDateString() === day.toDateString();
+        case "pendentes": return !task.completed;
+        case "concluidas": return task.completed;
+        case "atrasadas": return !task.completed && task.due_at && new Date(task.due_at) < now;
+        case "proxima": return !task.completed && task.due_at && new Date(task.due_at) >= now;
+        default: return true;
+      }
+    });
+    const time = task => task.due_at ? Date.parse(task.due_at) : Infinity;
+    matches.sort((a, b) => Number(a.completed) - Number(b.completed) || time(a) - time(b));
+    selection = matches.slice(0, view === "proxima" ? 1 : 10);
+    const heading = { hoje: "Hoje", amanha: "Amanhã", pendentes: "Pendentes", concluidas: "Concluídas",
+      atrasadas: "Em atraso", proxima: "Próximo compromisso", todas: "Sua lista" }[view];
+    if (!selection.length) {
+      say(view === "proxima" ? "Você não tem compromissos futuros com horário marcado." : heading + " · nenhuma tarefa encontrada.");
+      return;
+    }
+    const remaining = matches.filter(task => !task.completed).length;
+    let summary = "";
+    if (view !== "proxima") {
+      const total = matches.length;
+      const count = total === 1 ? "1 tarefa" : total + " tarefas";
+      summary = " · " + count;
+      if (remaining === 0) summary += total === 1 ? " concluída" : " concluídas";
+      else if (remaining < total) summary += ", " + remaining + " por fazer";
+    }
+    const lines = selection.map((task, i) => (i + 1) + ". " + describe(task) + (task.completed ? " ✓ concluída" : ""));
+    if (matches.length > 10 && view !== "proxima") lines.push("Mostrei as 10 primeiras. Veja as demais na lista.");
+    say([heading + summary, ...lines].join("\n"));
+    options(["Ver notas", selection[0].completed ? "Reabrir" : "Concluir"]);
+  }
+
+  function selectTask(tasks, command) {
+    const query = command.query || command.noteQuery;
+    let matches;
+    const ordinal = ["primeira", "segunda", "terceira", "quarta", "quinta", "sexta", "setima", "oitava", "nona", "decima"];
+    const reference = query.replace(/^a /, "");
+    const index = /^\d+$/.test(reference) ? Number(reference) - 1 : ordinal.indexOf(reference);
+    if (!selection.length && /^(ela|essa|esta|essas)$/.test(reference)) {
+      return say("Qual é a tarefa? Escreva o pedido com o nome, como “Concluir pagar a internet”, ou consulte sua lista primeiro.");
+    }
+    if (selection.length && (index >= 0 || /^(ela|essa|esta|essas)$/.test(reference))) {
+      const ids = index >= 0 ? [selection[index]?.id] : selection.map(item => item.id);
+      matches = ids.map(id => tasks.find(task => task.id === id)).filter(Boolean);
+    } else {
+      matches = tasks.filter(task => normalize(task.text).includes(query));
+    }
+    selection = matches.slice(0, 10);
+    if (!matches.length) return say("Não encontrei essa tarefa na lista ativa. Confira o título ou peça “Mostrar tarefas”.");
+    if (matches.length > 1) {
+      pending = { choosing: command };
+      say("Qual delas? Responda com o número.\n" + selection.map((task, i) => (i + 1) + ". " + describe(task) + (task.completed ? " ✓" : "")).join("\n"));
+      options(selection.map((_, i) => String(i + 1)));
+      return;
+    }
+    const task = matches[0];
+    if (command.query) propose(task, command.completed);
+    else say("“" + task.text + "”\n" + (task.notes?.trim() || "Esta tarefa ainda não tem anotações."));
+  }
+
+  async function reply(value, version) {
+    value = value.replace(/^(?:por favor,? |pode |vo[cç][êe] pode )/i, "").replace(/[, ]+por favor[?.!]?$/i, "");
+    const previous = pending;
+    pending = null;
+    const key = normalize(value).replace(/[.!?]+$/, "").trim();
+    if (/^(cancelar|cancela|nao|deixa pra la)$/.test(key)) return say(previous ? "Tudo bem, cancelei o pedido." : "Nenhuma alteração pendente.");
+    if (/^(oi|ola|bom dia|boa tarde|boa noite|ajuda|o que voce faz|como funciona)$/.test(key)) return say(usage);
+    if (/^(obrigado|obrigada|valeu)$/.test(key)) return say("Por nada! Quando precisar, é só chamar.");
+    await connection.ready;
+    if (version !== generation) return;
+    const { mode, context } = connection.state;
+    if (mode === "signed-out") return say("Entre na sua conta para consultar ou alterar tarefas.");
+    const request = (path, settings = {}) => window.listActions.run(() => connection.request(path, { ...settings, expectedContext: context }));
+    if (previous?.task && /^(sim|pode|pode confirmar|confirmar?( criacao| conclusao| reabertura)?)$/.test(key)) {
+      const { task, completed } = previous;
+      const creating = completed === undefined;
+      const result = await request(creating ? "/api/tasks" : "/api/tasks/" + encodeURIComponent(task.id), {
+        method: creating ? "POST" : "PATCH", body: JSON.stringify(creating ? task : { completed }),
+      });
+      if (generation !== version) return;
+      selection = [result.task];
+      say((creating ? "Criei" : completed ? "Concluí" : "Reabri") + " “" + describe(result.task) + "”.");
+      window.listActions.refresh();
+      return;
+    }
+    if (previous?.missingTime && /^(?:as? )?\d/.test(key)) {
+      value = previous.value.replace(/(?=;|$)/, " às " + key.replace(/^as? /, ""));
+    }
+    let command;
+    if (/^(?:o que (?:eu )?tenho |(?:mostrar |listar |ver )?(?:minhas )?tarefas (?:de )?)?(?:para )?hoje e (?:para )?amanha$/.test(key)) {
+      const { tasks } = await request("/api/tasks");
+      if (version !== generation) return;
+      showList(tasks, "hoje");
+      log.querySelector(".chat-options")?.remove();
+      showList(tasks, "amanha");
+      return;
+    }
+    if (previous?.choosing && /^\d+$/.test(key)) {
+      const field = previous.choosing.query ? "query" : "noteQuery";
+      command = { ...previous.choosing, [field]: key };
+    } else if (/^(ver notas|e as notas|quais as anotacoes|e as anotacoes)$/.test(key)) {
+      command = { noteQuery: "essa" };
+    } else if (/^(concluir|reabrir)$/.test(key)) {
+      command = { query: "essa", completed: key === "concluir" };
+    } else if (/^(qual (e )?(o |meu |a |minha )?proxim[oa]( compromisso| tarefa)?|proxim[oa]( compromisso| tarefa)?)$/.test(key)) {
+      command = { view: "proxima" };
+    } else {
+      const view = /^(?:(?:e|o que (?:eu )?tenho|o que tem|quais sao|quais|mostre|mostrar|ver|listar) )?(?:para |pra )?(?:as )?(?:minhas )?(?:tarefas |compromissos )?(?:de |para |pra )?(hoje|amanha|pendentes|concluidas|atrasadas|todas)$/.exec(key);
+      command = view ? { view: view[1] } : parse(value.replace(/^(?:me lembre de|me lembra de|lembre-me de|preciso) /i, "Adicionar "));
+    }
+    if (command.missingTime) {
+      pending = command;
+      return say("Para que horário " + command.day + "? Pode responder só com “9h” ou “14:30”.");
+    }
+    if (command.task) return propose(command.task);
+    const { tasks } = await request("/api/tasks");
+    if (version !== generation) return;
+    if (command.view) showList(tasks, command.view);
+    else selectTask(tasks, command);
+  }
+
+  async function submit(text) {
+    const value = text.trim();
+    if (!value || busy) return;
+    const version = generation;
+    busy = true;
+    send.disabled = clear.disabled = true;
+    input.value = "";
+    log.querySelector(".chat-options")?.remove();
+    say(value, true);
+    try {
+      await reply(value, version);
+    } catch (error) {
+      if (version === generation) say(error.message);
+    } finally {
+      busy = false;
+      send.disabled = clear.disabled = false;
+    }
+  }
+
+  function fitChat() {
+    if (!dialog.open) return;
+    const viewport = window.visualViewport;
+    const height = viewport?.height || window.innerHeight;
+    dialog.style.setProperty("--chat-height", height + "px");
+    dialog.classList.toggle("compact", height < 480);
+    dialog.style.setProperty("--chat-top", ((viewport?.offsetTop || 0) + (height - dialog.offsetHeight) / 2) + "px");
+    log.scrollTop = log.scrollHeight;
+  }
+
+  window.visualViewport?.addEventListener("resize", fitChat);
+  window.visualViewport?.addEventListener("scroll", fitChat);
+  document.querySelector("#assistant-button").onclick = () => { dialog.showModal(); fitChat(); };
+  document.querySelector("#close-assistant").onclick = () => dialog.close();
+  clear.onclick = reset;
+  document.querySelectorAll(".chat-shortcuts button").forEach(button => {
+    button.onclick = () => submit(button.textContent);
   });
+  document.querySelector("#assistant-form").onsubmit = event => {
+    event.preventDefault();
+    submit(input.value);
+  };
+  window.addEventListener("task-account-changed", () => { reset(); dialog.close(); });
+  reset();
 })();

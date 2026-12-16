@@ -63,20 +63,23 @@
 
   <button id="assistant-button" aria-label="Assistente" title="Abrir assistente" aria-haspopup="dialog" aria-controls="assistant-dialog" type="button"><img src="/icons/assistant-robot-pixel.png" alt="" width="52" height="52"></button>
   <dialog id="assistant-dialog" aria-labelledby="assistant-title">
-    <h2 id="assistant-title">Assistente de tarefas</h2>
+    <header class="chat-head">
+      <img src="/icons/assistant-robot-pixel.png" width="38" height="38" alt="">
+      <h2 id="assistant-title">Assistente</h2>
+      <button id="clear-chat" type="button" aria-label="Limpar conversa">Limpar</button>
+      <button id="close-assistant" type="button" aria-label="Fechar conversa">×</button>
+    </header>
+    <div id="chat-log" role="log" aria-label="Conversa" aria-live="polite"></div>
+    <div class="chat-shortcuts">
+      <button type="button">Hoje</button>
+      <button type="button">Amanhã</button>
+      <button type="button">Pendentes</button>
+      <button type="button">Ajuda</button>
+    </div>
     <form id="assistant-form">
-      <label for="assistant-command">Seu comando</label>
-      <input id="assistant-command" type="text" required maxlength="600" autocomplete="off" enterkeyhint="send" aria-describedby="assistant-examples">
-      <p id="assistant-examples" class="account-description">Experimente “Agendar consulta sexta às 14h; nota: levar exames”, “Concluir pagar a internet” ou “Reabrir pagar a internet”.</p>
-      <div class="dialog-actions">
-        <button id="close-assistant" type="button">Fechar</button>
-        <button class="primary-button" id="send-assistant" type="submit">Enviar</button>
-      </div>
+      <input id="assistant-command" aria-label="Mensagem" placeholder="Escreva uma mensagem…" required maxlength="600" autocomplete="off" enterkeyhint="send">
+      <button class="primary-button" id="send-assistant" type="submit">Enviar</button>
     </form>
-    <p id="assistant-response" role="status"></p>
-    <p id="assistant-preview-notes" class="account-description" hidden></p>
-    <ul id="assistant-results" hidden></ul>
-    <button class="primary-button" id="confirm-assistant" type="button" hidden>Confirmar criação</button>
   </dialog>
   <dialog id="notification-dialog" aria-labelledby="notification-title">
     <p class="eyebrow">UM LEMBRETE NA HORA CERTA</p><h2 id="notification-title">Avisos de tarefas</h2>
